@@ -1,0 +1,14 @@
+[Unit]
+Description=iPhone screen mirroring (UxPlay + relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+ExecStart=%h/projects/iphone_mirror_wsl/mirror start
+ExecStop=%h/projects/iphone_mirror_wsl/mirror stop
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
