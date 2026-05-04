@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning: SemVer (pre-1.0 — minor for breaking changes, patch
 otherwise).
 
+## [0.1.1] — 2026-05-04
+
+### Changed
+
+- CI workflow bumps `actions/checkout@v4 → @v6` and
+  `actions/setup-python@v5 → @v6` to drop the Node 20 deprecation
+  warnings GitHub started surfacing in run logs. No behavior change
+  in the lint pipeline itself.
+
 ## [0.1.0] — 2026-05-04
 
 Initial public release.
