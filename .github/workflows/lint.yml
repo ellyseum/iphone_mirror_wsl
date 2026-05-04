@@ -1,0 +1,102 @@
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: shellcheck + bash -n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          # Treat the supervisor as a shell script even though it has no
+          # extension (the SC1071 false-positive on subcommand-style
+          # scripts is suppressed via the per-file shebang).
+          targets=(
+            mirror
+            install.sh
+            tester/test-stream.sh
+            agent/play.sh
+            agent/snap.sh
+            agent/sweep.sh
+            agent/setup_bluez.sh
+          )
+          for f in "${targets[@]}"; do
+            echo "==> $f"
+            shellcheck --severity=warning --shell=bash "$f"
+          done
+      - name: bash -n parse check
+        run: |
+          set -euo pipefail
+          for f in mirror install.sh tester/test-stream.sh agent/*.sh; do
+            echo "==> $f"
+            bash -n "$f"
+          done
+
+  python-syntax:
+    name: python syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: py_compile
+        run: |
+          set -euo pipefail
+          # We don't install heavy deps (torch, opencv, bluez) — just a
+          # syntax check via py_compile. Catches accidental f-string /
+          # match-statement / annotation typos before they hit a real env.
+          targets=(
+            agent/agent.py
+            agent/click_tool.py
+            agent/hid_emulator.py
+            agent/test_click_tool.py
+            agent/tap-tester/server.py
+            agent/training/capture_backgrounds.py
+            agent/training/extract_sprite.py
+            agent/training/keep_picker.py
+            agent/training/synthesize.py
+            agent/training/test_real.py
+            agent/training/test_real_bbox.py
+            agent/training/train.py
+            tester/live_view.py
+          )
+          for f in "${targets[@]}"; do
+            echo "==> $f"
+            python -m py_compile "$f"
+          done
+
+  config-env:
+    name: config.env sanity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: source + assert required vars
+        run: |
+          set -euo pipefail
+          # Strip any export prefix and source. Then verify each var the
+          # mirror script depends on is set to something non-empty.
+          # shellcheck disable=SC1091
+          source ./config.env
+          required=(RECEIVER_NAME DISPLAY_RES FPS DECODER TRANSPORT RELAY_PORT RELAY_MCAST H264_FIFO JPEG_LATEST LOG_DIR PID_DIR)
+          for var in "${required[@]}"; do
+            value="${!var-}"
+            if [ -z "$value" ]; then
+              echo "::error::config.env missing required variable: $var"
+              exit 1
+            fi
+            echo "$var=$value"
+          done
