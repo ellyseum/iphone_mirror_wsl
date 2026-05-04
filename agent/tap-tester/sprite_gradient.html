@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>sprite gradient</title>
+<style>
+  html,body { margin:0; padding:0; height:100%; }
+  /* Sharp horizontal bands of known solid colors. Cursor on any band sits on
+     a uniform bg → clean (bg, result) pairs per pixel. 12 bands × ~8% each. */
+  body { background: linear-gradient(to bottom,
+    #000000 0%,    #000000 8.3%,
+    #404040 8.3%,  #404040 16.6%,
+    #808080 16.6%, #808080 25%,
+    #c0c0c0 25%,   #c0c0c0 33.3%,
+    #ffffff 33.3%, #ffffff 41.6%,
+    #ff0000 41.6%, #ff0000 50%,
+    #ff8000 50%,   #ff8000 58.3%,
+    #ffff00 58.3%, #ffff00 66.6%,
+    #00ff00 66.6%, #00ff00 75%,
+    #00ffff 75%,   #00ffff 83.3%,
+    #0000ff 83.3%, #0000ff 91.6%,
+    #ff00ff 91.6%, #ff00ff 100%
+  ); }
+</style>
+</head><body></body></html>

@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TapTest">
+<link rel="apple-touch-icon" href="data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 180 180%27><rect width=%27180%27 height=%27180%27 rx=%2740%27 fill=%27%23111%27/><circle cx=%2790%27 cy=%2790%27 r=%2750%27 fill=%27%23ff3366%27/><circle cx=%2790%27 cy=%2790%27 r=%2715%27 fill=%27%23fff%27/></svg>">
+<title>tap-tester</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden;
+    background: #111; color: #eee; font-family: -apple-system, monospace; touch-action: none; }
+  #stage { position: fixed; inset: 0; }
+  .dot { position: absolute; width: 24px; height: 24px; margin-left: -12px; margin-top: -12px;
+    border-radius: 50%; background: #ff3366; box-shadow: 0 0 12px #ff3366; }
+  .dot.fade { transition: opacity 5s linear; opacity: 0; }
+  .label { position: absolute; padding: 2px 6px; background: rgba(0,0,0,0.6); border-radius: 4px;
+    font-size: 14px; white-space: nowrap; pointer-events: none; }
+  #hud { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0;
+    padding: 8px 12px; background: rgba(0,0,0,0.8); font-size: 13px; line-height: 1.4; pointer-events: none; z-index: 10; }
+  #hud b { color: #ffcc66; }
+  /* Calibration "game" target */
+  #target { position: fixed; width: 60px; height: 60px; margin-left: -30px; margin-top: -30px;
+    border-radius: 50%; border: 3px solid #66ff99; background: rgba(102,255,153,0.15);
+    box-shadow: 0 0 16px rgba(102,255,153,0.7); pointer-events: none; z-index: 5;
+    transition: left 0.15s ease, top 0.15s ease, background 0.1s, border-color 0.1s; }
+  #target.hit  { background: rgba(102,255,153,0.6); border-color: #fff; }
+  #target.miss { background: rgba(255,80,80,0.4); border-color: #ff5050; }
+  #target .ring { position: absolute; inset: 14px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.5); }
+  #target .dot  { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+    border-radius: 50%; background: #fff; }
+  .crosshair { position: fixed; pointer-events: none; }
+  .crosshair.h { left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.05); }
+  .crosshair.v { top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.05); }
+  /* major grid lines */
+  .crosshair.major { background: rgba(255,255,255,0.15); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="hud">
+  <div>viewport: <b id="vp"></b> &nbsp; dpr: <b id="dpr"></b> &nbsp; screen: <b id="scr"></b></div>
+  <div>target: <b id="tgt">-</b> &nbsp; cursor: <b id="cur">-</b> &nbsp; last tap: <b id="last">-</b></div>
+  <div>hits: <b id="hits">0</b> / <b id="count">0</b> &nbsp; avg err: <b id="errAvg">-</b></div>
+</div>
+<div id="target"><div class="ring"></div><div class="dot"></div></div>
+<script>
+const stage = document.getElementById('stage');
+const last = document.getElementById('last');
+const count = document.getElementById('count');
+const hitsEl = document.getElementById('hits');
+const errAvgEl = document.getElementById('errAvg');
+const tgtEl = document.getElementById('tgt');
+const targetDiv = document.getElementById('target');
+const HIT_RADIUS = 30; // CSS px - match border radius
+let n = 0;
+let hits = 0;
+let errSum = 0;
+let target = {x: 0, y: 0};
+
+function placeTarget() {
+  // Random spot within viewport, with padding for the dot's radius and grid cells
+  const pad = 50;
+  target.x = Math.round(pad + Math.random() * (innerWidth - pad*2));
+  target.y = Math.round(pad + Math.random() * (innerHeight - pad*2));
+  targetDiv.style.left = target.x + 'px';
+  targetDiv.style.top  = target.y + 'px';
+  targetDiv.classList.remove('hit', 'miss');
+  tgtEl.textContent = `(${target.x}, ${target.y})`;
+  // Tell the server about the new target
+  fetch('/target', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({x: target.x, y: target.y, vw: innerWidth, vh: innerHeight}),
+  }).catch(() => {});
+}
+
+function refreshHud() {
+  document.getElementById('vp').textContent  = `${innerWidth}x${innerHeight}`;
+  document.getElementById('dpr').textContent = devicePixelRatio;
+  document.getElementById('scr').textContent = `${screen.width}x${screen.height}`;
+}
+refreshHud();
+window.addEventListener('resize', refreshHud);
+
+function postInit() {
+  fetch('/init', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      vw: innerWidth, vh: innerHeight,
+      dpr: devicePixelRatio,
+      sw: screen.width, sh: screen.height,
+      ua: navigator.userAgent,
+    }),
+  }).catch(() => {});
+}
+postInit();
+placeTarget();
+// Re-post on resize so server tracks orientation changes / chrome show/hide.
+let _resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(_resizeTimer);
+  _resizeTimer = setTimeout(() => { postInit(); placeTarget(); }, 200);
+});
+
+// draw a faint grid every 100 CSS px so we can eyeball coordinates without looking at the HUD
+function drawGrid() {
+  for (let x = 0; x <= innerWidth; x += 100) {
+    const v = document.createElement('div');
+    v.className = 'crosshair v' + (x % 500 === 0 ? ' major' : '');
+    v.style.left = x + 'px';
+    document.body.appendChild(v);
+  }
+  for (let y = 0; y <= innerHeight; y += 100) {
+    const h = document.createElement('div');
+    h.className = 'crosshair h' + (y % 500 === 0 ? ' major' : '');
+    h.style.top = y + 'px';
+    document.body.appendChild(h);
+  }
+}
+drawGrid();
+
+function plot(x, y, kind) {
+  n++;
+  const dot = document.createElement('div');
+  dot.className = 'dot';
+  dot.style.left = x + 'px';
+  dot.style.top  = y + 'px';
+  stage.appendChild(dot);
+
+  const lbl = document.createElement('div');
+  lbl.className = 'label';
+  lbl.style.left = (x + 14) + 'px';
+  lbl.style.top  = (y - 8) + 'px';
+  lbl.textContent = `#${n} ${kind} (${Math.round(x)}, ${Math.round(y)})`;
+  stage.appendChild(lbl);
+
+  last.textContent = `${kind} (${Math.round(x)}, ${Math.round(y)})`;
+  count.textContent = n;
+
+  // Hit detection: tap within HIT_RADIUS of target = hit, target moves.
+  const dx = x - target.x, dy = y - target.y;
+  const err = Math.hypot(dx, dy);
+  errSum += err;
+  errAvgEl.textContent = (errSum / n).toFixed(1);
+  const isHit = err <= HIT_RADIUS;
+  if (isHit) {
+    hits++;
+    hitsEl.textContent = hits;
+    targetDiv.classList.add('hit');
+    setTimeout(placeTarget, 250);
+  } else {
+    targetDiv.classList.add('miss');
+    setTimeout(() => targetDiv.classList.remove('miss'), 200);
+  }
+
+  // Report to server for correlation. Includes target & error so server-side
+  // logs are self-contained (no need for a page log panel).
+  fetch('/report', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      seq: n,
+      kind: kind,
+      x: Math.round(x),
+      y: Math.round(y),
+      target_x: target.x,
+      target_y: target.y,
+      err: Math.round(err),
+      hit: isHit,
+      vw: innerWidth,
+      vh: innerHeight,
+      dpr: devicePixelRatio,
+    }),
+  }).catch(() => {});
+
+  setTimeout(() => { dot.classList.add('fade'); lbl.classList.add('fade'); }, 100);
+  setTimeout(() => { dot.remove(); lbl.remove(); }, 5500);
+}
+
+// Capture both touch (real finger, soft cursor in iOS BT mouse mode) and pointer events.
+// pointerdown fires for BT mouse clicks too.
+window.addEventListener('pointerdown', e => plot(e.clientX, e.clientY, e.pointerType || 'pointer'));
+window.addEventListener('touchstart',  e => {
+  const t = e.changedTouches[0];
+  plot(t.clientX, t.clientY, 'touch');
+}, { passive: true });
+
+// Live cursor tracking: shows last mousemove in the HUD AND posts to /move
+// (throttled) so the server has the cursor trajectory.
+const curEl = document.getElementById('cur');
+let _lastPostMs = 0;
+function trackMove(x, y) {
+  curEl.textContent = `(${Math.round(x)}, ${Math.round(y)})`;
+  const now = performance.now();
+  if (now - _lastPostMs < 100) return; // 10 Hz cap
+  _lastPostMs = now;
+  fetch('/move', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({x: Math.round(x), y: Math.round(y), t: Date.now()}),
+  }).catch(() => {});
+}
+window.addEventListener('pointermove', e => trackMove(e.clientX, e.clientY));
+window.addEventListener('mousemove',   e => trackMove(e.clientX, e.clientY));
+</script>
+</body>
+</html>
