@@ -50,6 +50,4 @@ for i in $(seq 1 "$ITERATIONS"); do
   fi
 done
 echo
-total=$((hits + miss))
-ran=$((hits - prev_hits + (miss - prev_miss)))  # not used; just use ITERATIONS
 echo "---done. hits=$hits miss=$miss  hit-rate=$(( hits * 100 / (hits + miss) ))%"
