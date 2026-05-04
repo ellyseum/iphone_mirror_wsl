@@ -25,6 +25,7 @@ Thumbs.db
 # Vendored Go build artifacts
 extras/qvh/qvh
 extras/qvh/screencapture/qvh
+extras/qvh/log/
 
 # Local agent / training scratch (large; live separately in
 # ios_pointer_finder for the canonical model artifacts).
