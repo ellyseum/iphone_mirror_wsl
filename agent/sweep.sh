@@ -17,7 +17,7 @@ TARGETS=(
 : > "$LOG"
 echo "target_x target_y actual_screen_x actual_screen_y err_x err_y" | tee -a "$LOG"
 for t in "${TARGETS[@]}"; do
-  read tx ty <<<"$t"
+  read -r tx ty <<<"$t"
   curl -sk -X POST "$HID/tap_css" \
        -H 'Content-Type: application/json' \
        -d "{\"x\":$tx,\"y\":$ty}" > /dev/null

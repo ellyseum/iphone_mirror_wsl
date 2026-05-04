@@ -18,7 +18,7 @@ JPEG_PREFIX="$(basename "${JPEG_LATEST%.jpg}")"
 # Read the 2nd-newest finalized file. Glob must match digits-only suffix
 # (phone-12345.jpg) so we don't accidentally pick up our own output file
 # (phone-snap.jpg) when OUT lives in the same directory.
-for i in $(seq 1 50); do
+for _ in $(seq 1 50); do
   picked="$(ls -1t "$JPEG_DIR"/${JPEG_PREFIX}-[0-9]*.jpg 2>/dev/null | sed -n '2p')"
   if [ -n "$picked" ] && [ -s "$picked" ]; then
     age=$(( $(date +%s) - $(stat -c %Y "$picked") ))
