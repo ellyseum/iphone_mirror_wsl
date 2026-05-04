@@ -1,0 +1,182 @@
+#!/bin/bash
+# iphone_mirror_wsl supervisor.
+# Subcommands: start | stop | restart | status | logs [-f] | sdp | test
+
+set -u
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+source "$SELF_DIR/config.env"
+
+mkdir -p "$LOG_DIR" "$PID_DIR"
+RELAY_LOG="$LOG_DIR/relay.log"
+UXPLAY_LOG="$LOG_DIR/uxplay.log"
+RELAY_PID_FILE="$PID_DIR/relay.pid"
+UXPLAY_PID_FILE="$PID_DIR/uxplay.pid"
+SDP_FILE="$SELF_DIR/sdp/iphone.sdp"
+
+is_alive() { local pf=$1; [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; }
+
+build_relay_pipeline() {
+  case "$TRANSPORT" in
+    tcp)
+      # TCP transport: lossless H264 stream over MPEG-TS. Subscribers connect
+      # via tcpclientsrc. Same tee architecture as udp.
+      # NO videoscale — emit JPEGs at native iPhone H264 stream resolution
+      # (typically 994x2160). Full resolution preserves cursor detail for ML.
+      JPEG_PATTERN="${JPEG_LATEST%.jpg}-%05d.jpg"
+      echo "filesrc location=$H264_FIFO do-timestamp=true \
+        ! h264parse config-interval=1 \
+        ! tee name=t \
+        t. ! queue leaky=no max-size-buffers=128 \
+             ! mpegtsmux alignment=7 \
+             ! tcpserversink host=0.0.0.0 port=$RELAY_PORT sync=false async=false \
+        t. ! queue leaky=downstream max-size-buffers=8 max-size-time=200000000 max-size-bytes=0 \
+             ! $DECODER ! videoconvert \
+             ! ximagesink sync=false \
+        t. ! queue leaky=downstream max-size-buffers=16 \
+             ! $DECODER ! videorate drop-only=true \
+             ! video/x-raw,framerate=10/1 \
+             ! videoconvert \
+             ! jpegenc quality=95 \
+             ! multifilesink location=$JPEG_PATTERN max-files=8 next-file=buffer sync=false async=false"
+      ;;
+    udp)
+      # Single-process tee: FIFO -> h264parse -> { RTP/UDP, decoder->JPEG }.
+      # Asymmetric leak policy by design:
+      #  - RTP queue: leaky=no, deep buffer. Subscribers (OBS, tester) need
+      #    every H264 byte for clean decoder state. Dropping = ghosting drift.
+      #  - JPEG queue: leaky=downstream. Has its own decoder; transient
+      #    corruption recovers on next IDR and only affects rotated-out
+      #    JPEGs. snap.sh reads 2nd-newest so glitches don't reach callers.
+      # videorate AFTER decoder throttles JPEG branch to 10 fps (snap reads
+      # at human speeds; 60 fps JPEGs waste CPU/disk).
+      # NO videoscale — emit JPEGs at native iPhone H264 stream resolution
+      # (typically 994x2160 from iPhone's encoder). The 440x956 downscale was
+      # a CSS-pixel-mapping hack for an earlier LLM-driven approach; ML cursor
+      # detection works in image-pixel space directly, and full resolution
+      # preserves the cursor's distinctive features for training.
+      JPEG_PATTERN="${JPEG_LATEST%.jpg}-%05d.jpg"
+      echo "filesrc location=$H264_FIFO do-timestamp=true \
+        ! h264parse config-interval=1 \
+        ! tee name=t \
+        t. ! queue leaky=no max-size-buffers=64 \
+             ! mpegtsmux alignment=6 \
+             ! udpsink host=$RELAY_MCAST port=$RELAY_PORT sync=false async=false \
+        t. ! queue leaky=downstream max-size-buffers=16 \
+             ! $DECODER ! videorate drop-only=true \
+             ! video/x-raw,framerate=10/1 \
+             ! videoconvert \
+             ! jpegenc quality=95 \
+             ! multifilesink location=$JPEG_PATTERN max-files=8 next-file=buffer sync=false async=false"
+      ;;
+    *) echo "unknown TRANSPORT=$TRANSPORT" >&2; exit 1 ;;
+  esac
+}
+
+write_sdp() {
+  cat > "$SDP_FILE" <<EOF
+v=0
+o=- 0 0 IN IP4 127.0.0.1
+s=iPhone Mirror
+c=IN IP4 $RELAY_MCAST
+t=0 0
+m=video $RELAY_PORT RTP/AVP 96
+a=rtpmap:96 H264/90000
+a=fmtp:96 packetization-mode=1
+EOF
+}
+
+cmd_start() {
+  if is_alive "$UXPLAY_PID_FILE" || is_alive "$RELAY_PID_FILE"; then
+    echo "already running. use \`mirror status\` or \`mirror restart\`." >&2
+    exit 1
+  fi
+  rm -f "$H264_FIFO"
+  mkfifo "$H264_FIFO"
+
+  # Relay reads the FIFO and republishes for OBS / tester.
+  local pipeline
+  pipeline="$(build_relay_pipeline)"
+  # shellcheck disable=SC2086
+  # -e: emit EOS on stop; remove -q so warnings/errors land in the log.
+  nohup gst-launch-1.0 -e $pipeline > "$RELAY_LOG" 2>&1 &
+  echo $! > "$RELAY_PID_FILE"
+
+  # UxPlay headless: fakesink discards rendered video; vdmp taps the
+  # raw H264 stream from AirPlay before decoding.
+  nohup stdbuf -oL -eL uxplay -n "$RECEIVER_NAME" \
+      -vs fakesink -vd "$DECODER" \
+      -s "$DISPLAY_RES" -fps "$FPS" -FPSdata \
+      -vdmp "${H264_FIFO%.h264}" \
+      > "$UXPLAY_LOG" 2>&1 &
+  echo $! > "$UXPLAY_PID_FILE"
+
+  # Generate SDP for UDP mode (OBS uses tcp:// URL directly in TCP mode).
+  [ "$TRANSPORT" = "udp" ] && write_sdp
+
+  sleep 1
+  cmd_status
+}
+
+cmd_stop() {
+  for pf in "$UXPLAY_PID_FILE" "$RELAY_PID_FILE"; do
+    if [ -f "$pf" ]; then
+      kill "$(cat "$pf")" 2>/dev/null
+      rm -f "$pf"
+    fi
+  done
+  rm -f "$H264_FIFO"
+  echo "stopped."
+}
+
+cmd_status() {
+  printf "transport: %s  port: %s\n" "$TRANSPORT" "$RELAY_PORT"
+  for pair in "uxplay:$UXPLAY_PID_FILE" "relay:$RELAY_PID_FILE"; do
+    name="${pair%%:*}"; pf="${pair##*:}"
+    if is_alive "$pf"; then printf "  %-7s up   pid %s\n" "$name" "$(cat "$pf")"
+    else printf "  %-7s down\n" "$name"; fi
+  done
+  case "$TRANSPORT" in
+    tcp) printf "OBS Media Source URL: tcp://127.0.0.1:%s (input format: mpegts)\n" "$RELAY_PORT" ;;
+    udp) printf "OBS Media Source File: %s\n" "$SDP_FILE" ;;
+  esac
+}
+
+cmd_logs() {
+  if [ "${1:-}" = "-f" ]; then tail -F "$UXPLAY_LOG" "$RELAY_LOG"
+  else tail -n 40 "$UXPLAY_LOG" "$RELAY_LOG"; fi
+}
+
+cmd_sdp() {
+  [ "$TRANSPORT" != "udp" ] && { echo "SDP only used in UDP mode (current: $TRANSPORT)" >&2; exit 1; }
+  write_sdp
+  echo "$SDP_FILE"
+}
+
+cmd_test() { exec "$SELF_DIR/tester/test-stream.sh"; }
+
+case "${1:-}" in
+  start)   shift; cmd_start "$@" ;;
+  stop)    shift; cmd_stop "$@" ;;
+  restart) cmd_stop; sleep 1; cmd_start ;;
+  status)  cmd_status ;;
+  logs)    shift; cmd_logs "$@" ;;
+  sdp)     cmd_sdp ;;
+  test)    cmd_test ;;
+  ""|-h|--help|help)
+    cat <<EOF
+mirror — iPhone screen mirroring supervisor
+
+  mirror start          bring up UxPlay + relay
+  mirror stop           kill them
+  mirror restart        stop + start
+  mirror status         show pids and OBS connection info
+  mirror logs [-f]      show last 40 lines (-f to follow)
+  mirror sdp            print SDP file path (UDP mode only)
+  mirror test           open a tester window via WSLg
+
+Edit $SELF_DIR/config.env to change resolution, transport, etc.
+EOF
+    ;;
+  *) echo "unknown subcommand: $1" >&2; exit 1 ;;
+esac
