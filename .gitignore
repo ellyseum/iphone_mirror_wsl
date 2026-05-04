@@ -26,9 +26,16 @@ Thumbs.db
 extras/qvh/qvh
 extras/qvh/screencapture/qvh
 
-# Local agent / training scratch
+# Local agent / training scratch (large; live separately in
+# ios_pointer_finder for the canonical model artifacts).
 agent/training/out/
+agent/training/dataset/
+agent/training/backgrounds/
+agent/training/backgrounds_kept/
 agent/training/real_cursor_test/
+agent/training/*.pt
+agent/training/*.safetensors
+agent/training/cursor_model_v*
 agent/tap-tester/logs/
 
 # Project-local automation state
