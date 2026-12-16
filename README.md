@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL_3.0-blue.svg)](LICENSE)
 [![Platform: WSL2](https://img.shields.io/badge/platform-WSL2-0078d6)](https://learn.microsoft.com/en-us/windows/wsl/)
-[![ShellCheck](https://img.shields.io/github/actions/workflow/status/ellyseum/iphone_mirror_wsl/shellcheck.yml?branch=main&label=shellcheck)](.github/workflows/shellcheck.yml)
+[![lint](https://github.com/ellyseum/iphone_mirror_wsl/actions/workflows/lint.yml/badge.svg)](https://github.com/ellyseum/iphone_mirror_wsl/actions/workflows/lint.yml)
 [![Pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange)](CHANGELOG.md)
 
 Headless AirPlay receiver pipeline for WSL2 + NVIDIA. iPhone screen
@@ -151,7 +151,7 @@ this to work.
 
 - See [`CHANGELOG.md`](CHANGELOG.md) for shipped milestones.
 - A separate Electron app
-  ([`cursor_finder_live`](https://github.com/ellyseum/cursor_finder_live))
+  (`cursor_finder_live`, not yet public)
   consumes this pipeline and runs the cursor-finder model live in
   the renderer with overlay UI. That replaces the older
   `iphone_mirror_vcam` C# attempt.
@@ -176,3 +176,7 @@ GPL-3.0. Pulls in UxPlay (GPL-3) at runtime, so the same terms
 apply downstream. Vendored upstreams keep their own licenses
 (`extras/qvh/LICENSE` is MIT). See [`LICENSE`](LICENSE) for the full
 text.
+
+---
+
+By [Ellyseum](https://github.com/ellyseum). This repository does not accept outside contributions; issues are welcome.
