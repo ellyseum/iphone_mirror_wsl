@@ -41,3 +41,16 @@ agent/tap-tester/logs/
 
 # Project-local automation state
 .cordyceps/
+
+# Agentic development artifacts
+.claude/
+.cursor/
+.cursorrules
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.github/copilot-instructions.md
+.context/
+.omega/
+plans/
+docs/superpowers/
